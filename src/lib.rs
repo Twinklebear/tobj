@@ -877,20 +877,34 @@ fn parse_face(
     tex_sz: usize,
     norm_sz: usize,
 ) -> bool {
-    let mut indices = Vec::new();
+    // Optimisation for faces with <= 4 indices, don't allocate heap space for them
+    let mut indices = [VertexIndices {v: 0, vn: 0, vt: 0};4];
+    let mut polygon = Vec::new();
+    let mut count = 0;
     for f in face_str {
-        match VertexIndices::parse(f, pos_sz, tex_sz, norm_sz) {
-            Some(v) => indices.push(v),
+        let v = match VertexIndices::parse(f, pos_sz, tex_sz, norm_sz) {
+            Some(v) => v,
             None => return false,
+        };
+        if count < 4 {
+            indices[count] = v;
+        } else {
+            if polygon.is_empty() {
+                //reserve double the space initially to avoid double allocating
+                polygon.reserve(8);
+                polygon.extend_from_slice(&indices);
+            }
+            polygon.push(v);
         }
+        count += 1;
     }
     // Check what kind face we read and push it on
-    match indices.len() {
+    match count {
         1 => faces.push(Face::Point(indices[0])),
         2 => faces.push(Face::Line(indices[0], indices[1])),
         3 => faces.push(Face::Triangle(indices[0], indices[1], indices[2])),
         4 => faces.push(Face::Quad(indices[0], indices[1], indices[2], indices[3])),
-        _ => faces.push(Face::Polygon(indices)),
+        _ => faces.push(Face::Polygon(polygon)),
     }
     true
 }
