@@ -1762,13 +1762,13 @@ enum ParseReturnType {
 
 #[inline]
 fn parse_obj_line(
-    line: std::io::Result<String>,
+    line: std::io::Result<impl AsRef<str>>,
     load_options: &LoadOptions,
     models: &mut TmpModels,
     materials: &TmpMaterials,
 ) -> Result<ParseReturnType, LoadError> {
     let (line, mut words) = match line {
-        Ok(ref line) => (&line[..], line[..].split_whitespace()),
+        Ok(ref line) => (line.as_ref(), line.as_ref().split_whitespace()),
         Err(_e) => {
             #[cfg(feature = "log")]
             log::error!("load_obj - failed to read line due to {}", _e);
@@ -2121,12 +2121,23 @@ where
     let mut lines_read: u64 = 0;
     let mut bytes_read: u64 = 0;
 
-    for line in reader.lines() {
+    let mut buf = String::new();
+
+    loop {
+        buf.clear();
+        let read_result = reader.read_line(&mut buf);
+        if matches!(read_result, Ok(0)) {
+            break; //EOF
+        }
+        bytes_read += read_result.as_ref().copied().unwrap_or(0) as u64;
         lines_read += 1;
-        // `BufRead::lines()` strips the line terminator, so this
-        // undercounts by one byte per line. Good enough for progress
-        // reporting.
-        bytes_read += line.as_ref().map(|l| l.len() as u64 + 1).unwrap_or(0);
+        
+        // Trim the line terminator(s) like reader.lines() to maintain parity with the rest of the loaders
+        let mut trimmed = buf.as_str();
+        if let Some(s) = trimmed.strip_suffix('\n') {
+            trimmed = s.strip_suffix('\r').unwrap_or(s);
+        }
+        let line = read_result.map(|_| trimmed);
 
         let parse_return = parse_obj_line(line, load_options, &mut models, &materials)?;
         match parse_return {
