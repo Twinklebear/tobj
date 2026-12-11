@@ -882,13 +882,16 @@ fn parse_face(
     let mut polygon = Vec::new();
     let mut count = 0;
     for f in face_str {
-        let Some(v) = VertexIndices::parse(f, pos_sz, tex_sz, norm_sz) else {
-            return false;
+        let v = match VertexIndices::parse(f, pos_sz, tex_sz, norm_sz) {
+            Some(v) => v,
+            None => return false,
         };
         if count < 4 {
             indices[count] = v;
         } else {
             if polygon.is_empty() {
+                //reserve double the space initially to avoid double allocating
+                polygon.reserve(8);
                 polygon.extend_from_slice(&indices);
             }
             polygon.push(v);
