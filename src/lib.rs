@@ -419,10 +419,6 @@ pub struct LoadProgress {
     /// Number of lines read from the buffer so far.
     pub lines_read: u64,
     /// Number of bytes read from the buffer so far.
-    ///
-    /// This is a lower bound: line-ending bytes stripped by
-    /// [`BufRead::lines()`](std::io::BufRead::lines) are not counted, since
-    /// they are not seen by the parser.
     pub bytes_read: u64,
 }
 
@@ -1762,19 +1758,12 @@ enum ParseReturnType {
 
 #[inline]
 fn parse_obj_line(
-    line: std::io::Result<impl AsRef<str>>,
+    line: &str,
     load_options: &LoadOptions,
     models: &mut TmpModels,
     materials: &TmpMaterials,
 ) -> Result<ParseReturnType, LoadError> {
-    let (line, mut words) = match line {
-        Ok(ref line) => (line.as_ref(), line.as_ref().split_whitespace()),
-        Err(_e) => {
-            #[cfg(feature = "log")]
-            log::error!("load_obj - failed to read line due to {}", _e);
-            return Err(LoadError::ReadError);
-        }
-    };
+    let mut words = line.split_whitespace();
     match words.next() {
         Some("#") | None => Ok(ParseReturnType::None),
         Some("v") => {
@@ -1852,8 +1841,8 @@ fn parse_obj_line(
                 Ok(ParseReturnType::None)
             }
         }
-        // Just treating object and group tags identically. Should there be different behavior
-        // for them?
+        // Just treating object and group tags identically. Should there be
+        // different behavior for them?
         Some("o") | Some("g") => {
             // If we were already parsing an object then a new object name
             // signals the end of the current one, so push it onto our list of
@@ -1907,18 +1896,12 @@ fn parse_obj_line(
 
 #[inline]
 fn parse_mtl_line(
-    line: std::io::Result<String>,
+    line: &str,
     materials: &mut TmpMaterials,
     mut cur_mat: Material,
 ) -> Result<Material, LoadError> {
-    let (line, mut words) = match line {
-        Ok(ref line) => (line.trim(), line[..].split_whitespace()),
-        Err(_e) => {
-            #[cfg(feature = "log")]
-            log::error!("load_obj - failed to read line due to {}", _e);
-            return Err(LoadError::ReadError);
-        }
-    };
+    let line = line.trim();
+    let mut words = line.split_whitespace();
 
     match words.next() {
         Some("#") | None => {}
@@ -2125,21 +2108,19 @@ where
 
     loop {
         buf.clear();
-        let read_result = reader.read_line(&mut buf);
-        if matches!(read_result, Ok(0)) {
-            break; //EOF
-        }
-        bytes_read += read_result.as_ref().copied().unwrap_or(0) as u64;
+        let n = match reader.read_line(&mut buf) {
+            //EOF
+            Ok(0) => break,
+            Err(_e) => {
+                #[cfg(feature = "log")]
+                log::error!("load_obj_buf - failed to read line due to {}", _e);
+                return Err(LoadError::ReadError);
+            }
+            Ok(n) => n as u64,
+        };
+        bytes_read += n;
         lines_read += 1;
-        
-        // Trim the line terminator(s) like reader.lines() to maintain parity with the rest of the loaders
-        let mut trimmed = buf.as_str();
-        if let Some(s) = trimmed.strip_suffix('\n') {
-            trimmed = s.strip_suffix('\r').unwrap_or(s);
-        }
-        let line = read_result.map(|_| trimmed);
-
-        let parse_return = parse_obj_line(line, load_options, &mut models, &materials)?;
+        let parse_return = parse_obj_line(&buf, load_options, &mut models, &materials)?;
         match parse_return {
             ParseReturnType::LoadMaterial(mat_file) => {
                 materials.merge(material_loader(mat_file.as_path()));
@@ -2187,9 +2168,20 @@ pub fn load_mtl_buf<B: BufRead>(reader: &mut B) -> MTLLoadResult {
     let mut materials = TmpMaterials::new();
     // The current material being parsed
     let mut cur_mat = Material::default();
+    let mut buf = String::new();
 
-    for line in reader.lines() {
-        cur_mat = parse_mtl_line(line, &mut materials, cur_mat)?;
+    loop {
+        buf.clear();
+        match reader.read_line(&mut buf) {
+            //EOF
+            Ok(0) => break,
+            Err(_e) => {
+                #[cfg(feature = "log")]
+                log::error!("load_mtl_buf - failed to read line due to {}", _e);
+                return Err(LoadError::ReadError);
+            }
+            Ok(_) => cur_mat = parse_mtl_line(&buf, &mut materials, cur_mat)?,
+        }
     }
 
     // Finalize the last material we were parsing
@@ -2293,9 +2285,21 @@ where
 
     let mut models = TmpModels::new();
     let mut materials = TmpMaterials::new();
+    let mut buf = String::new();
 
-    for line in reader.lines() {
-        let parse_return = parse_obj_line(line, load_options, &mut models, &materials)?;
+    loop {
+        buf.clear();
+        match reader.read_line(&mut buf) {
+            //EOF
+            Ok(0) => break,
+            Err(_e) => {
+                #[cfg(feature = "log")]
+                log::error!("load_obj_buf_async - failed to read line due to {}", _e);
+                return Err(LoadError::ReadError);
+            }
+            Ok(_) => {}
+        }
+        let parse_return = parse_obj_line(&buf, load_options, &mut models, &materials)?;
         match parse_return {
             ParseReturnType::LoadMaterial(mat_file) => {
                 match mat_file.into_os_string().into_string() {
@@ -2303,7 +2307,7 @@ where
                     Err(_mat_file) => {
                         #[cfg(feature = "log")]
                         log::error!(
-                            "load_obj - material path contains invalid Unicode: {_mat_file:?}"
+                            "load_obj_buf_async - material path contains invalid Unicode: {_mat_file:?}"
                         );
                         return Err(LoadError::ReadError);
                     }
@@ -2334,7 +2338,7 @@ where
 pub mod futures {
     use super::*;
 
-    use futures_lite::{pin, AsyncBufRead, AsyncBufReadExt, StreamExt};
+    use futures_lite::{pin, AsyncBufRead, AsyncBufReadExt};
 
     /// Asynchronously load the various meshes in an 'OBJ' buffer.
     ///
@@ -2394,11 +2398,22 @@ pub mod futures {
 
         let mut models = TmpModels::new();
         let mut materials = TmpMaterials::new();
+        let mut buf = String::new();
 
         pin!(reader);
-        let mut lines = reader.lines();
-        while let Some(line) = lines.next().await {
-            let parse_return = parse_obj_line(line, load_options, &mut models, &materials)?;
+        loop {
+            buf.clear();
+            match reader.read_line(&mut buf).await {
+                //EOF
+                Ok(0) => break,
+                Err(_e) => {
+                    #[cfg(feature = "log")]
+                    log::error!("load_obj_buf - failed to read line due to {}", _e);
+                    return Err(LoadError::ReadError);
+                }
+                Ok(_) => {}
+            }
+            let parse_return = parse_obj_line(&buf, load_options, &mut models, &materials)?;
             match parse_return {
                 ParseReturnType::LoadMaterial(mat_file) => {
                     materials.merge(material_loader(mat_file).await);
@@ -2423,11 +2438,21 @@ pub mod futures {
         let mut materials = TmpMaterials::new();
         // The current material being parsed
         let mut cur_mat = Material::default();
+        let mut buf = String::new();
 
         pin!(reader);
-        let mut lines = reader.lines();
-        while let Some(line) = lines.next().await {
-            cur_mat = parse_mtl_line(line, &mut materials, cur_mat)?;
+        loop {
+            buf.clear();
+            match reader.read_line(&mut buf).await {
+                //EOF
+                Ok(0) => break,
+                Err(_e) => {
+                    #[cfg(feature = "log")]
+                    log::error!("load_mtl_buf - failed to read line due to {}", _e);
+                    return Err(LoadError::ReadError);
+                }
+                Ok(_) => cur_mat = parse_mtl_line(&buf, &mut materials, cur_mat)?,
+            }
         }
 
         // Finalize the last material we were parsing
@@ -2538,11 +2563,22 @@ pub mod tokio {
 
         let mut models = TmpModels::new();
         let mut materials = TmpMaterials::new();
+        let mut buf = String::new();
 
         pin!(reader);
-        let mut lines = reader.lines();
-        while let Some(line) = lines.next_line().await.transpose() {
-            let parse_return = parse_obj_line(line, load_options, &mut models, &materials)?;
+        loop {
+            buf.clear();
+            match reader.read_line(&mut buf).await {
+                //EOF
+                Ok(0) => break,
+                Err(_e) => {
+                    #[cfg(feature = "log")]
+                    log::error!("load_obj_buf - failed to read line due to {}", _e);
+                    return Err(LoadError::ReadError);
+                }
+                Ok(_) => {}
+            }
+            let parse_return = parse_obj_line(&buf, load_options, &mut models, &materials)?;
             match parse_return {
                 ParseReturnType::LoadMaterial(mat_file) => {
                     materials.merge(material_loader(mat_file).await);
@@ -2567,11 +2603,21 @@ pub mod tokio {
         let mut materials = TmpMaterials::new();
         // The current material being parsed
         let mut cur_mat = Material::default();
+        let mut buf = String::new();
 
         pin!(reader);
-        let mut lines = reader.lines();
-        while let Some(line) = lines.next_line().await.transpose() {
-            cur_mat = parse_mtl_line(line, &mut materials, cur_mat)?;
+        loop {
+            buf.clear();
+            match reader.read_line(&mut buf).await {
+                //EOF
+                Ok(0) => break,
+                Err(_e) => {
+                    #[cfg(feature = "log")]
+                    log::error!("load_mtl_buf - failed to read line due to {}", _e);
+                    return Err(LoadError::ReadError);
+                }
+                Ok(_) => cur_mat = parse_mtl_line(&buf, &mut materials, cur_mat)?,
+            }
         }
 
         // Finalize the last material we were parsing
