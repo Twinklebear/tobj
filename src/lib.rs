@@ -877,8 +877,13 @@ fn parse_face(
     tex_sz: usize,
     norm_sz: usize,
 ) -> bool {
-    // Optimisation for faces with <= 4 indices, don't allocate heap space for them
-    let mut indices = [VertexIndices {v: 0, vn: 0, vt: 0};4];
+    // Optimisation for faces with <= 4 indices, don't allocate heap space for
+    // them
+    let mut indices = [VertexIndices {
+        v: MISSING_INDEX,
+        vn: MISSING_INDEX,
+        vt: MISSING_INDEX,
+    }; 4];
     let mut polygon = Vec::new();
     let mut count = 0;
     for f in face_str {
@@ -890,8 +895,7 @@ fn parse_face(
             indices[count] = v;
         } else {
             if polygon.is_empty() {
-                //reserve double the space initially to avoid double allocating
-                polygon.reserve(8);
+                polygon = Vec::with_capacity(8);
                 polygon.extend_from_slice(&indices);
             }
             polygon.push(v);
@@ -1866,8 +1870,8 @@ fn parse_obj_line(
                 Ok(ParseReturnType::None)
             }
         }
-        // Just treating object and group tags identically. Should there be different behavior
-        // for them?
+        // Just treating object and group tags identically. Should there be
+        // different behavior for them?
         Some("o") | Some("g") => {
             // If we were already parsing an object then a new object name
             // signals the end of the current one, so push it onto our list of
