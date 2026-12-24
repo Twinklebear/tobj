@@ -806,6 +806,89 @@ fn test_progress_callback_completion_call_cannot_cancel_an_already_finished_load
     );
 }
 
+#[cfg(feature = "reordering")]
+fn load_reordered(obj: &str) -> tobj::Mesh {
+    let (mut models, _) = load_obj_buf(
+        &mut Cursor::new(obj),
+        &LoadOptions {
+            reorder_data: true,
+            ..Default::default()
+        },
+        |_| Err(LoadError::GenericFailure),
+    )
+    .unwrap();
+    assert_eq!(models.len(), 1);
+    models.remove(0).mesh
+}
+
+#[test]
+#[cfg(feature = "reordering")]
+fn test_reorder_per_vertex_data() {
+    // The normals and texture coordinates are listed in the opposite order of
+    // the positions, but there is exactly one of each per vertex.
+    let mesh = load_reordered(
+        "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n\
+         vt 0 1\nvt 1 1\nvt 1 0\nvt 0 0\n\
+         vn 0 0 4\nvn 0 0 3\nvn 0 0 2\nvn 0 0 1\n\
+         f 3/2/2 4/1/1 1/4/4\nf 1/4/4 2/3/3 3/2/2\n",
+    );
+    assert!(mesh.texcoord_indices.is_empty());
+    assert!(mesh.normal_indices.is_empty());
+    assert_eq!(mesh.indices, vec![0, 1, 2, 2, 3, 0]);
+    // The texture coordinates of this quad equal its x and y positions.
+    let xy: Vec<_> = mesh
+        .positions
+        .chunks(3)
+        .flat_map(|p| [p[0], p[1]])
+        .collect();
+    assert_eq!(mesh.texcoords, xy);
+    #[rustfmt::skip]
+    assert_eq!(
+        mesh.normals,
+        vec![
+            0.0, 0.0, 3.0,
+            0.0, 0.0, 4.0,
+            0.0, 0.0, 1.0,
+            0.0, 0.0, 2.0,
+        ]
+    );
+}
+
+#[test]
+#[cfg(feature = "reordering")]
+fn test_reorder_per_vertex_per_face_data() {
+    // Two triangles sharing an edge, each with its own flat normal.
+    let mesh = load_reordered(
+        "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 1\n\
+         vn 0 0 1\nvn 1 2 3\n\
+         f 1//1 2//1 3//1\nf 1//2 3//2 4//2\n",
+    );
+    assert!(mesh.normal_indices.is_empty());
+    assert!(mesh.texcoords.is_empty());
+    assert_eq!(mesh.indices, vec![0, 1, 2, 0, 2, 3]);
+    #[rustfmt::skip]
+    assert_eq!(
+        mesh.normals,
+        vec![
+            0.0, 0.0, 1.0,
+            0.0, 0.0, 1.0,
+            0.0, 0.0, 1.0,
+            1.0, 2.0, 3.0,
+            1.0, 2.0, 3.0,
+            1.0, 2.0, 3.0,
+        ]
+    );
+}
+
+#[test]
+#[cfg(feature = "reordering")]
+fn test_reorder_positions_only() {
+    let mesh = load_reordered("v 0 0 0\nv 1 0 0\nv 1 1 0\nf 1 2 3\n");
+    assert_eq!(mesh.indices, vec![0, 1, 2]);
+    assert!(mesh.normals.is_empty());
+    assert!(mesh.texcoords.is_empty());
+}
+
 #[test]
 fn test_mtl_color_with_one_component() {
     let mtl = "newmtl test\nKa 0.1\nKd 0.5\nKs 0.25\nKe 1.0\n";

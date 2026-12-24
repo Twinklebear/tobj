@@ -1524,70 +1524,63 @@ fn export_faces_multi_index(
 #[cfg(feature = "reordering")]
 #[inline]
 fn reorder_data(mesh: &mut Mesh) {
-    // If we have per face per vertex data for UVs ...
-    if mesh.positions.len() < mesh.texcoords.len() {
-        mesh.texcoords = mesh
-            .texcoord_indices
-            .iter()
-            .flat_map(|&index| {
-                let index = index as usize * 2;
-                IntoIterator::into_iter([mesh.texcoords[index], mesh.texcoords[index + 1]])
-            })
-            .collect::<Vec<_>>();
-    } else {
-        assert!(mesh.texcoords.len() == mesh.positions.len());
+    let vertex_count = mesh.positions.len() / 3;
 
-        let mut new_texcoords = vec![0.0; mesh.positions.len()];
-        mesh.texcoord_indices
-            .iter()
-            .zip(&mesh.indices)
-            .for_each(|(&texcoord_index, &index)| {
-                let texcoord_index = texcoord_index as usize * 2;
-                let index = index as usize * 2;
-                new_texcoords[index] = mesh.texcoords[texcoord_index];
-                new_texcoords[index + 1] = mesh.texcoords[texcoord_index + 1];
-            });
-
-        mesh.texcoords = new_texcoords;
-    }
-
-    // Clear indices.
+    reorder_attribute::<2>(
+        &mut mesh.texcoords,
+        &mesh.texcoord_indices,
+        &mesh.indices,
+        vertex_count,
+    );
     mesh.texcoord_indices = Vec::new();
 
-    // If we have per face per vertex data for normals ...
-    if mesh.positions.len() < mesh.normals.len() {
-        mesh.normals = mesh
-            .normal_indices
-            .iter()
-            .flat_map(|&index| {
-                let index = index as usize * 2;
-                IntoIterator::into_iter([
-                    mesh.normals[index],
-                    mesh.normals[index + 1],
-                    mesh.normals[index + 2],
-                ])
-            })
-            .collect::<Vec<_>>();
-    } else {
-        assert!(mesh.normals.len() == mesh.positions.len());
+    reorder_attribute::<3>(
+        &mut mesh.normals,
+        &mesh.normal_indices,
+        &mesh.indices,
+        vertex_count,
+    );
+    mesh.normal_indices = Vec::new();
+}
 
-        let mut new_normals = vec![0.0; mesh.positions.len()];
-        mesh.normal_indices
-            .iter()
-            .zip(&mesh.indices)
-            .for_each(|(&normal_index, &index)| {
-                let normal_index = normal_index as usize * 3;
-                let index = index as usize * 3;
-                new_normals[index] = mesh.normals[normal_index];
-                new_normals[index + 1] = mesh.normals[normal_index + 1];
-                new_normals[index + 2] = mesh.normals[normal_index + 2];
-            });
-
-        mesh.normals = new_normals;
+/// Reorder an attribute of dimension N so it can be used without its own
+/// indices.
+///
+/// If each vertex always uses the same value, the result has one value per
+/// vertex and is addressed by `indices`. Otherwise it has one value per entry
+/// of `indices`.
+#[cfg(feature = "reordering")]
+#[inline]
+fn reorder_attribute<const N: usize>(
+    values: &mut Vec<Float>,
+    value_indices: &[u32],
+    indices: &[u32],
+    vertex_count: usize,
+) {
+    if value_indices.is_empty() {
+        return;
     }
 
-    // Clear indices.
-    mesh.normal_indices = Vec::new();
+    let mut vertex_values = vec![None; vertex_count];
+    let is_per_vertex = indices
+        .iter()
+        .zip(value_indices)
+        .all(|(&index, &value)| *vertex_values[index as usize].get_or_insert(value) == value);
+
+    let value = |index: u32| {
+        let start = index as usize * N;
+        values[start..start + N].iter().copied()
+    };
+
+    *values = if is_per_vertex {
+        vertex_values
+            .into_iter()
+            .flatten()
+            .flat_map(value)
+            .collect()
+    } else {
+        value_indices.iter().copied().flat_map(value).collect()
+    };
 }
 
 /// Merge identical points. A point has dimension N.
