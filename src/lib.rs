@@ -841,14 +841,13 @@ fn parse_floatn(val_str: &mut SplitWhitespace, vals: &mut Vec<Float>, n: usize) 
 
 /// Parse a string into a float3 array, returns an error if parsing failed
 fn parse_float3(val_str: SplitWhitespace) -> Result<[Float; 3], LoadError> {
-    let arr: [Float; 3] = val_str
+    val_str
         .take(3)
         .map(FromStr::from_str)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| LoadError::MaterialParseError)?
         .try_into()
-        .unwrap();
-    Ok(arr)
+        .map_err(|_| LoadError::MaterialParseError)
 }
 
 /// Parse a string into a float value, returns an error if parsing failed

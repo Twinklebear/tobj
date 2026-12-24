@@ -807,6 +807,18 @@ fn test_progress_callback_completion_call_cannot_cancel_an_already_finished_load
 }
 
 #[test]
+fn test_mtl_color_with_too_few_components() {
+    for line in ["Ka 0.5", "Kd 0.5 0.5", "Ks", "Ke 1.0"] {
+        let mtl = format!("newmtl test\n{line}\n");
+        assert_eq!(
+            load_mtl_buf(&mut Cursor::new(mtl)).unwrap_err(),
+            LoadError::MaterialParseError,
+            "{line}"
+        );
+    }
+}
+
+#[test]
 fn test_invalid_index() {
     let m = tobj::load_obj(
         "obj/invalid_index.obj",
