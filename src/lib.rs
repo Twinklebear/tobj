@@ -839,15 +839,22 @@ fn parse_floatn(val_str: &mut SplitWhitespace, vals: &mut Vec<Float>, n: usize) 
     sz + n == vals.len()
 }
 
-/// Parse a string into a float3 array, returns an error if parsing failed
+/// Parse a string into a float3 array, returns an error if parsing failed.
+///
+/// A single value is used for all three components, as the MTL spec says
+/// for `Ka`, `Kd` and `Ks`: "If only r is specified, then g, and b are
+/// assumed to be equal to r."
 fn parse_float3(val_str: SplitWhitespace) -> Result<[Float; 3], LoadError> {
-    val_str
+    let vals = val_str
         .take(3)
         .map(FromStr::from_str)
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| LoadError::MaterialParseError)?
-        .try_into()
-        .map_err(|_| LoadError::MaterialParseError)
+        .map_err(|_| LoadError::MaterialParseError)?;
+    match vals[..] {
+        [r] => Ok([r, r, r]),
+        [r, g, b] => Ok([r, g, b]),
+        _ => Err(LoadError::MaterialParseError),
+    }
 }
 
 /// Parse a string into a float value, returns an error if parsing failed
