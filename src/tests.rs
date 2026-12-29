@@ -807,6 +807,28 @@ fn test_progress_callback_completion_call_cannot_cancel_an_already_finished_load
 }
 
 #[test]
+fn test_mtl_color_with_one_component() {
+    let mtl = "newmtl test\nKa 0.1\nKd 0.5\nKs 0.25\nKe 1.0\n";
+    let (mats, _) = load_mtl_buf(&mut Cursor::new(mtl)).unwrap();
+    assert_eq!(mats[0].ambient, Some([0.1; 3]));
+    assert_eq!(mats[0].diffuse, Some([0.5; 3]));
+    assert_eq!(mats[0].specular, Some([0.25; 3]));
+    assert_eq!(mats[0].emissive, Some([1.0; 3]));
+}
+
+#[test]
+fn test_mtl_color_with_two_or_no_components() {
+    for line in ["Kd 0.5 0.5", "Ks"] {
+        let mtl = format!("newmtl test\n{line}\n");
+        assert_eq!(
+            load_mtl_buf(&mut Cursor::new(mtl)).unwrap_err(),
+            LoadError::MaterialParseError,
+            "{line}"
+        );
+    }
+}
+
+#[test]
 fn test_invalid_index() {
     let m = tobj::load_obj(
         "obj/invalid_index.obj",
